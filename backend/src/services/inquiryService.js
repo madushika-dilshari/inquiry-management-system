@@ -20,8 +20,7 @@ function assertValidTransition(from, to) {
   }
 }
 
-// ---------- Business rule: access ----------
-// Admins see everything. Staff see only inquiries they created or are assigned to.
+
 function accessFilter(user, params) {
   if (user.role === 'admin') return 'TRUE';
   params.push(user.id);

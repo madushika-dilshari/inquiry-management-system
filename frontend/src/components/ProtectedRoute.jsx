@@ -6,7 +6,14 @@ export default function ProtectedRoute() {
   const { user, checking } = useAuth();
   const location = useLocation();
 
-  if (checking) return <p className="center muted">Loading…</p>;
+  if (checking) {
+    return (
+      <div className="page-loader" role="status">
+        <span className="spinner spinner-dark" aria-hidden="true" />
+        Loading…
+      </div>
+    );
+  }
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
   return <Outlet />;
 }
