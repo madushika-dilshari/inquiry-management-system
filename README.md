@@ -1,3 +1,5 @@
+![CI](https://github.com/madushika-dilshari/inquiry-management-system/actions/workflows/ci.yml/badge.svg)
+
 # Customer Inquiry Management System
 
 A small full-stack app for tracking customer inquiries. A staff member signs in, records an inquiry, finds it later and moves it through its lifecycle (**New → In Progress → Resolved**).
