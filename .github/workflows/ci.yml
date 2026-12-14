@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# If a newer run starts for the same branch, cancel the older one
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: inquiry_user
+          POSTGRES_PASSWORD: inquiry_pass
+          POSTGRES_DB: inquiry_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inquiry_user -d inquiry_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://inquiry_user:inquiry_pass@localhost:5432/inquiry_db
+      JWT_SECRET: ci_test_secret_not_for_production
+      CLIENT_ORIGIN: http://localhost:5173
+      NODE_ENV: test
+      PGPASSWORD: inquiry_pass
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create database tables
+        run: |
+          for f in migrations/*.sql; do
+            psql -h localhost -U inquiry_user -d inquiry_db -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Seed test data
+        run: npm run seed
+
+      - name: Run tests
+        run: npm test
+
+  frontend:
+    name: Frontend lint, test and build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  docker:
+    name: Docker Compose smoke test
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Create .env for Docker Compose
+        run: cp .env.example .env
+
+      - name: Build and start all services
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Check the API through Nginx
+        run: curl --fail --silent --show-error http://localhost:8080/api/health
+
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
