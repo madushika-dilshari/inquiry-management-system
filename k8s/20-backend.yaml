@@ -1,0 +1,89 @@
+# Express API. The Service is named "backend" because the Nginx config in the frontend image
+# forwards /api requests to http://backend:4000.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: inquiry
+  labels:
+    app: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: ghcr.io/madushika-dilshari/inquiry-management-system-backend:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 4000
+          env:
+            - name: PORT
+              value: "4000"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: inquiry-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: inquiry-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: inquiry-secrets
+                  key: POSTGRES_DB
+            # $(VAR) refers to the variables defined above it in this list
+            - name: DATABASE_URL
+              value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: inquiry-secrets
+                  key: JWT_SECRET
+            - name: JWT_EXPIRES_IN
+              value: 8h
+            # The app is opened through "kubectl port-forward" on http://localhost:8080
+            - name: CLIENT_ORIGIN
+              value: http://localhost:8080
+            - name: NODE_ENV
+              value: development
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 4000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 4000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: inquiry
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 4000
+      targetPort: 4000
