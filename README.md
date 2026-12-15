@@ -4,7 +4,7 @@
 
 A small full-stack app for tracking customer inquiries. A staff member signs in, records an inquiry, finds it later and moves it through its lifecycle (**New → In Progress → Resolved**).
 
-**Stack:** React (Vite) · Node.js + Express · PostgreSQL · Docker / Docker Compose
+**Stack:** React (Vite) · Node.js + Express · PostgreSQL · Docker / Docker Compose · Kubernetes · GitHub Actions
 
 See [DECISIONS.md](./DECISIONS.md) for assumptions, design choices and trade-offs.
 
@@ -14,8 +14,9 @@ See [DECISIONS.md](./DECISIONS.md) for assumptions, design choices and trade-off
 
 - **Docker Desktop** (make sure it is open and the engine is running)
 - **Node.js 18+** and npm (only needed if you run the app without Docker, or run the tests)
+- **kubectl** and a local Kubernetes cluster (only for Option C)
 
-## Option A: Run everything with Docker (one command)
+## Option A: Run everything with Docker Compose (one command)
 
 This starts PostgreSQL, the Express API and the React app (served by Nginx).
 
@@ -87,6 +88,76 @@ npm run dev
 
 Open **http://localhost:5173** and sign in with a test account.
 
+## Option C: Run on Kubernetes (local cluster)
+
+Runs the same app on a local Kubernetes cluster, using the images that CI publishes to GitHub Container Registry. The manifests are in [`k8s/`](./k8s).
+
+| Piece | Kubernetes objects |
+|---|---|
+| PostgreSQL | Deployment (1 replica) + PersistentVolumeClaim + Service `postgres` |
+| API | Deployment + Service `backend` (the Nginx config in the frontend image calls `http://backend:4000`) |
+| Web app | Deployment + Service `frontend` |
+| Passwords and JWT secret | Secret `inquiry-secrets`, created with a command and never stored in git |
+| Database tables | ConfigMap `inquiry-migrations`, created from `backend/migrations/` |
+
+**Prerequisites:** a local cluster (in Docker Desktop: **Settings → Kubernetes → Enable Kubernetes**, or minikube) and `kubectl`. Check it with `kubectl get nodes`, which should show a node in `Ready` state. Stop the Docker Compose stack first (`docker compose down`), because both use port 8080.
+
+Run these from the project root:
+
+```bash
+# 1. Namespace
+kubectl apply -f k8s/00-namespace.yaml
+
+# 2. Secret (use your own password with letters and numbers only, and a long random JWT secret)
+kubectl create secret generic inquiry-secrets -n inquiry --from-literal=POSTGRES_USER=inquiry_user --from-literal=POSTGRES_PASSWORD=CHOOSE_A_PASSWORD --from-literal=POSTGRES_DB=inquiry_db --from-literal=JWT_SECRET=PASTE_A_LONG_RANDOM_VALUE
+
+# 3. Database tables (the SQL files become a ConfigMap that Postgres runs on first start)
+kubectl create configmap inquiry-migrations -n inquiry --from-file=backend/migrations
+
+# 4. Everything else
+kubectl apply -f k8s/
+
+# 5. Wait until all pods show Running and 1/1 Ready (Ctrl+C to stop watching)
+kubectl get pods -n inquiry -w
+
+# 6. Demo data
+kubectl exec -n inquiry deploy/backend -- npm run seed
+
+# 7. Open the app on http://localhost:8080 (keep this terminal open)
+kubectl port-forward -n inquiry svc/frontend 8080:80
+```
+
+To make a random JWT secret on Windows PowerShell: `[guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")`. On macOS, Linux or Git Bash: `openssl rand -hex 32`.
+
+Useful commands:
+
+```bash
+kubectl get all -n inquiry                          # everything in the namespace
+kubectl logs -n inquiry deploy/backend              # API logs
+kubectl describe pod -n inquiry <pod-name>          # why a pod is not starting
+kubectl rollout restart deploy/backend -n inquiry   # pull the latest image and restart
+kubectl delete namespace inquiry                    # remove everything (the database data too)
+```
+
+## CI/CD
+
+The workflow in `.github/workflows/ci.yml` runs on every pull request and on every push to `main`:
+
+| Job | What it does |
+|---|---|
+| Backend tests | Starts a PostgreSQL service, applies the migrations, seeds the data and runs the Jest tests |
+| Frontend lint, test and build | `npm run lint`, `npm test` and `npm run build` |
+| Docker Compose smoke test | Builds and starts all three services with Docker Compose, then checks `/api/health` through Nginx |
+| Validate Kubernetes manifests | Checks the files in `k8s/` against the Kubernetes schema with kubeconform |
+| Publish images to GHCR | On `main` only, after the checks pass: pushes the backend and frontend images to GitHub Container Registry |
+
+Published images:
+
+```bash
+docker pull ghcr.io/madushika-dilshari/inquiry-management-system-backend:latest
+docker pull ghcr.io/madushika-dilshari/inquiry-management-system-frontend:latest
+```
+
 ## Test accounts
 
 | Role  | Email                | Password  | Can see                                  |
@@ -139,8 +210,11 @@ Errors always use the same shape:
 ## Project structure
 
 ```
-docker-compose.yml   db + backend + frontend
-.env.example         Variables for Docker Compose (copy to .env)
+.github/workflows/ci.yml   CI/CD pipeline
+docker-compose.yml         db + backend + frontend (builds the images)
+docker-compose.prod.yml    same stack, using the published images
+.env.example               Variables for Docker Compose (copy to .env)
+k8s/                       Kubernetes manifests (namespace, PostgreSQL, API, web app)
 backend/
   Dockerfile       API image (Node.js)
   migrations/      SQL schema (run automatically by Docker on first start)
@@ -170,7 +244,9 @@ frontend/
 | `JWT_SECRET` error when running `docker compose` | Create the `.env` file in the project root (`cp .env.example .env`) and set `JWT_SECRET`. |
 | Sign in shows "Something went wrong" | The database or API isn't running. Run `docker compose ps` and check that `inquiry_db` and `inquiry_backend` are healthy. |
 | `failed to connect to the docker API` | Open Docker Desktop and wait until the engine is running. |
-| "The server is not responding" in the app | The backend isn't running. Check `docker compose logs backend` (Option A) or start `npm run dev` in `backend/` (Option B). |
+| "The server is not responding" in the app | The backend isn't running. Check `docker compose logs backend` (Option A), start `npm run dev` in `backend/` (Option B) or check `kubectl get pods -n inquiry` (Option C). |
 | Port 8080, 4000 or 5433 already in use | Stop the other program, or change `FRONTEND_PORT` in `.env` (and the ports in `docker-compose.yml`). |
 | Want a clean database | `docker compose down -v`, then `docker compose up -d` and run the seed again (**deletes all data**). |
 | Changed the database password in `.env` and the API can't connect | The old password is stored in the database volume. Run `docker compose down -v` once, then start again. |
+| Kubernetes pod shows `ImagePullBackOff` | The GHCR packages must be **Public**, and the machine needs internet access to `ghcr.io`. |
+| Kubernetes pod shows `CreateContainerConfigError` | The secret `inquiry-secrets` or the ConfigMap is missing. Re-run steps 2 and 3. |
