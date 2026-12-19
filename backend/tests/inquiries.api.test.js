@@ -80,7 +80,6 @@ describe('Stale updates (optimistic locking)', () => {
     expect(first.status).toBe(200);
     expect(first.body.inquiry.version).toBe(version + 1);
 
-    // "Tab B" still has the old version
     const second = await staff1
       .patch(`/api/inquiries/${id}/status`)
       .send({ status: 'RESOLVED', version });
