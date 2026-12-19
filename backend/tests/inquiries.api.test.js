@@ -74,7 +74,6 @@ describe('Stale updates (optimistic locking)', () => {
     const { id, version } = created.body.inquiry;
     createdIds.push(id);
 
-    // "Tab A" updates successfully
     const first = await staff1
       .patch(`/api/inquiries/${id}/status`)
       .send({ status: 'IN_PROGRESS', version });
