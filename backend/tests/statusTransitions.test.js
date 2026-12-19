@@ -22,7 +22,7 @@ describe('Status transition rules', () => {
   test.each([
     ['NEW', 'RESOLVED'],      // can't skip "in progress"
     ['RESOLVED', 'NEW'],
-    ['NEW', 'NEW'],           // no-op change
+    ['NEW', 'NEW'],         
   ])('rejects %s → %s with 422', (from, to) => {
     const err = getError(() => assertValidTransition(from, to));
     expect(err).toMatchObject({ status: 422, code: 'INVALID_STATUS_TRANSITION' });

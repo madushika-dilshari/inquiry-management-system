@@ -2,7 +2,6 @@ const request = require('supertest');
 const app = require('../src/app');
 const pool = require('../src/db/pool');
 
-// Logs in and returns an agent that keeps the auth cookie
 async function loginAs(email, password) {
   const agent = request.agent(app);
   await agent.post('/api/auth/login').send({ email, password }).expect(200);
@@ -74,14 +73,12 @@ describe('Stale updates (optimistic locking)', () => {
     const { id, version } = created.body.inquiry;
     createdIds.push(id);
 
-    // "Tab A" updates successfully
     const first = await staff1
       .patch(`/api/inquiries/${id}/status`)
       .send({ status: 'IN_PROGRESS', version });
     expect(first.status).toBe(200);
     expect(first.body.inquiry.version).toBe(version + 1);
 
-    // "Tab B" still has the old version
     const second = await staff1
       .patch(`/api/inquiries/${id}/status`)
       .send({ status: 'RESOLVED', version });
