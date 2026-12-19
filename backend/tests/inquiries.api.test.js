@@ -2,7 +2,6 @@ const request = require('supertest');
 const app = require('../src/app');
 const pool = require('../src/db/pool');
 
-// Logs in and returns an agent that keeps the auth cookie
 async function loginAs(email, password) {
   const agent = request.agent(app);
   await agent.post('/api/auth/login').send({ email, password }).expect(200);
